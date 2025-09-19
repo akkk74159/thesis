@@ -1,0 +1,568 @@
+\documentclass[PhD]{PHlab-thesis}
+\usepackage{enumitem}
+\usepackage{booktabs}   
+\usepackage{amssymb}    
+\usepackage{array}
+\usepackage{pifont}
+\addbibresource{thesis.bib}
+
+\newcommand*\Department中文{資訊工程學系}
+\newcommand*\Department英文{Department of Computer Science and Information Engineering}
+
+\newcommand*\ThesisTitle中文{使用Subset Seeds與GPU平行化增進Pangenome-based基因分型準確率與效率}
+\newcommand*\ThesisTitle英文{Improving Pangenome-based Genotyping Accuracy and Efficiency Using Subset Seeds and GPU Parallelization}
+
+
+\newcommand*\Student中文{阮祈翰}
+\newcommand*\Student英文{Chi-Han Ruan}
+
+\newcommand*\Advisor中文{賀保羅}
+\newcommand*\Advisor英文{Paul Horton}
+
+%% 果有共同指導老師可以用:
+%% \newcommand*\CoAdvisorA中文{}
+%% \newcommand*\CoAdvisorA英文{}
+%% \newcommand*\CoAdvisorB中文{}
+%% \newcommand*\CoAdvisorB英文{}
+
+
+\newcommand*\YearMonth英文{July, 2025}
+\newcommand*\YearMonth中文{１１4年７月}
+
+\pagestyle{fancy}% Use fancyhdr
+\begin{document}
+
+
+\newcommand*\Keywords英文{Genotyping, Subset Seeds, GPU}
+\newcommand*\Abstract英文{%
+In recent years, alignment-free genotyping has received increasing attention in the genomics community, leading to the development of tools such as PanGenie, which demonstrated high genotyping accuracy through the use of contiguous k-mers. Building on this approach, Häntze and Horton introduced MaskedPanGenie, which incorporates spaced seeds to enhance sensitivity. Comparative analyses revealed that MaskedPanGenie achieved notable improvements in genotyping accuracy over the original PanGenie, particularly under 5× and 30× sequencing coverage. However, its significantly increased runtime has become a major bottleneck in practical applications.
+
+First, we replaced spaced seeds with a new seed design known as subset seeds, which led to further improvements in genotyping accuracy. In addition, we employed GPU acceleration to optimize the performance of the algorithm based on the Hidden Markov Model (HMM), significantly reducing the overall runtime.}
+
+
+\newcommand*\Keywords中文{基因分型、子集種子、GPU}
+\newcommand*\Abstract中文{%
+近年來，alignment-free（無比對）基因分型逐漸受到基因體學社群的關注，並促成了 PanGenie 等工具的誕生。PanGenie 透過使用連續 k-mer 展現了優異的基因分型準確度。
+
+在此基礎上，Häntze 與 Horton 提出了 MaskedPanGenie，藉由導入 spaced seed（間隔種子） 來提升靈敏度。比較分析顯示，MaskedPanGenie 在 5× 與 30× 倍讀取覆蓋度下，相較於原版 PanGenie 能顯著提高基因分型的準確度，但其大幅增加的執行時間成為了應用上的主要瓶頸。
+
+在這個研究中我們首先以全新的 subset seed（子集種子） 設計取代 spaced seed，進一步提升基因分型的準確度，此外，我們對基於隱藏馬可夫模型（HMM）的演算法使用 GPU 加速，顯著縮短整體運行時間。
+}
+
+\newcommand*\Acknowledgements{%
+首先我要感謝指導教授賀保羅教授，感謝老師這兩年的指導與幫助，不論是課堂中生物資訊的知識或是研究方向，都提供我很多的想法與幫助。另外也感謝口試委員給我的建議與指導。
+
+接著我想要感謝這兩年碩士生活的好夥伴們，首先是學長姐其亮、育晨和佳臻，感謝你們帶領我度過碩一生活。接著是實驗室同屆的戰友們祐昇、書堯、驊軒、尊緯、煜醴，非常謝謝大家能一起走過這兩年的碩士生活，不論是一起修課或是在實驗室奮戰，都是非常珍貴的經驗。還要感謝學弟妹們晴文、宜靜、庸袁、威達、竑曄，有你們的加入讓實驗室多了不少樂趣，也祝福你們未來研究順利。
+
+最後，感謝我的家人，有你們的支持與鼓勵，我才能順利畢業，完成碩士學位。}
+
+
+
+\input{frontmatter}% 封面頁, 口委中英文簽名單, 誌謝, 中英文摘要, 論文目錄, 圖表目錄
+
+
+%────────────────────  List of Symbols  ────────────────────
+\renewcommand\nomgroup[1]{%
+  \item[\bfseries
+  \ifstrequal{#1}{A}{General}{%
+  \ifstrequal{#1}{Z}{Variants}%
+  }]}
+
+\nomenclature[A]{NGS}{Next-generation Sequencing}
+\nomenclature[A]{HMM}{Hidden Markov Model}
+\nomenclature[A]{LD}{Linkage Disequilibrium}
+\nomenclature[Z]{bp}{Base Pair}
+\nomenclature[Z]{indel}{Insertion / Deletion}
+\nomenclature[Z]{SNV}{Single Nucleotide Variaiton}
+\nomenclature[Z]{SV}{Structural Variation}
+
+\printnomenclature[5cm]
+
+\newpage
+\setcounter{page}{1}
+\pagenumbering{arabic}
+
+
+
+\chapter{Introduction}
+Next-generation sequencing (NGS) produces a large number of short DNA or RNA fragments, typically up to 300 base pairs in length, called reads. For further genomic analysis, such as variant calling, these reads must be assembled without a reference (de novo) or aligned to a known reference genome. Although exact alignment of full reads can be performed in linear time in read length, the existence of sequencing errors and genetic variation makes inexact matching a practical requirement. For example, BWA-MEM~\cite{li2013aligning} is a widely used search tool that performs sequence comparisons, either nucleotide or protein, against established databases to detect homologous regions and assess their significance. In this method, a hit refers to an exact match of a specific number of adjacent nucleotides between two sequences. However, such a requirement for contiguous matching makes alignment more challenging.
+
+To improve genotyping efficiency and resolve reference bias, alignment-free approaches such as PanGenie~\cite{ebler2022pangenome} have been released. These methods leverage vast databases of known human genetic variants. By mapping k-mers directly to a variant database of a sample, these methods enormously accelerate the genotyping process. Compared to traditional mapping-based approaches, PanGenie demonstrates more than four times faster genotyping speed at 30-fold coverage and performs better genotype concordance.
+
+Although PanGenie has achieved notable progress, several challenges remain. One of the problems is that the k-mers affected by the sequencing errors often fail to align with the database. This issue becomes more pronounced if a k-mer also includes a variant. The closer a sequencing error is to the variant site, the lower the probability that the variant can be matched to the database.
+
+To address the problem, Häntze and Horton published MaskedPanGenie~\cite{hantze2023effects}, which uses spaced seed. A seed is a predefined pattern that is used to align biological sequences. Traditional seeds are continuous strings of bases, while spaced seeds choose specific positions mark as "don't care", offering better flexibility and improved alignment performance. However, MaskedPanGenie requires significantly more time to execute compared to PanGenie, making runtime a major bottleneck.
+
+In this thesis, we propose an alternative seed design, called subset seeds. Compared to spaced seeds, subset seeds offer greater sensitivity, leading to an improved alignment result, especially in the presence of sequencing errors, which leads to better genotyping performance. In addition, we incorporate GPU acceleration into the HMM algorithm. Through parallelization, our goal is to improve the speed of the overall genotyping process.
+
+\chapter{Background \& Related Work}
+In this chapter, we summarize the research that serves as the basis for the thesis. The first section introduces different types of k-mers. The second section provides a simple introduction to k-mer based genotyping method. 
+\section{K-mers}
+\subsection{Contiguous k-mers}
+Contiguous k-mers, which are substrings of fixed length k consisting of adjacent nucleotides from a sequence, are widely used in many bioinformatics applications. These k-mers are generated by sliding a window of length k across a DNA or RNA sequence, extracting every possible consecutive substring. For example, given the sequence ATCGTAC and k = 4, the resulting contiguous k-mers would be ATCG, TCGT, CGTA, and GTAC.
+
+The use of contiguous k-mers offers several advantages. First, their simplicity enables efficient computation and storage, making them well-suited for large-scale genomic datasets. Second, contiguous k-mers can be directly indexed using hash tables, allowing for rapid querying and comparison operations. These features make them a core component in tools such as PanGenie, where k-mers are used to quickly determine the presence or absence of known genetic variants in sequencing reads. Unlike alignment-based methods that require complex dynamic programming, k-mer-based approaches can bypass alignment entirely, reducing computational overhead.
+
+Moreover, the deterministic nature of contiguous k-mers allows them to be easily parallelized, further accelerating tasks such as genotyping, error correction, and genome assembly. In summary, contiguous k-mers provide a balance of simplicity, speed, and compatibility with data structures, which makes them indispensable in modern genomics pipelines.
+
+\subsection{Spaced seed k-mers}
+Spaced seeds are a generalization of k-mers that introduce predefined gaps in the seed pattern to improve the sensitivity in sequence alignment and comparison. Unlike contiguous k-mers, which require all $k$ positions to match consecutively, spaced seeds use a binary mask to specify which positions must match and which can be ignored (marked as “don't care”). For example, the spaced seed pattern 1101 means that the first, second, and fourth positions are significant, while the third is ignored. Applying this pattern to the sequence ATCGTAC, starting at position 0, we extract the characters at positions 0, 1, and 3, resulting in the seed substring ATG (skipping the third position, which is C). Thus, the resulting spaced k-mers would be ATG, TCT, CGA, and GTC.
+
+This approach increases the chance of detecting relevant matches in the presence of sequencing errors or mutations, since not all positions need to align perfectly. Tools like PatternHunter~\cite{ma2002patternhunter} and MaskedPanGenie leverage spaced seeds to enhance the sensitivity of variant detection. By reducing the impact of mismatches at non-critical positions, spaced seeds provide a more robust alternative to contiguous k-mers, especially in noisy or divergent genomic regions.
+\section{K-mer Based Genotyping}
+Genotyping is the process of determining the genetic variants present in an individual's genome, such as single nucleotide polymorphisms (SNP), insertions, deletions, or structural variations. Among various approaches, k-mer-based genotyping has gained prominence as an efficient and scalable method for analyzing large-scale sequencing data. In contrast to traditional approaches that depend on aligning sequencing reads to a reference genome, k-mer-based techniques operate by examining fixed-length DNA substrings, known as k-mers, directly within the reads. This alignment-free strategy significantly reduces computational overhead and complexity, while still enabling accurate variant detection in diverse genomic samples.
+
+A key advantage of k-mer-based genotyping lies in its capacity to process the massive datasets generated by next-generation sequencing (NGS) technologies. By counting the frequency of each k-mer across a dataset, researchers can identify genomic variants linked to traits or diseases with high efficiency. Nevertheless, a notable limitation of many alignment-free methods is the loss of positional information; since the sequence order is not preserved, these methods typically cannot identify novel variants.
+
+Recent developments have enhanced the accuracy and speed of k-mer-based genotyping. For example, tools such as Jellyfish~\cite{marccais2011fast} implement fast and memory-efficient data structures to count k-mers in large sequencing datasets, accelerating downstream analysis. Furthermore, innovative algorithms proposed by Rahman and Pachter~\cite{rahman2013cgal} address the challenge of sequencing errors, which can otherwise distort variant inference, by incorporating error-tolerant strategies into k-mer analysis.
+
+Variants in the genome often exhibit unique patterns in the surrounding k-mer context. These neighboring k-mers serve as informative markers for distinguishing between reference and alternative alleles. To genotype a known variant, the method involves scanning the sequencing reads to count the frequency of k-mers surrounding the variant site. These counts are then used to compute the likelihoods of observing the reference versus alternative alleles. A higher frequency of k-mers associated with one allele suggests a higher probability that the corresponding allele is present in the sample.
+
+\subsection{PanGenie}
+Alignment-free genotypers that rely solely on k-mer counts often struggle to accurately genotype loci with low k-mer coverage or those lacking unique k-mers. To address this limitation, Ebler et al. introduced PanGenie, an algorithm that leverages linkage disequilibrium patterns embedded in multiple haplotype-resolved assemblies to improve genotyping accuracy. 
+
+At first, PanGenie builds an acyclic and directed pangenome graph from a callset of multiple haplotype-resolved assemblies. Pangenome graph (Figure 2.1) contains bubbles which represent different allele paths for each variant in the callset. These bubbles can be biallelic, no matter reference or alternative sequence, or complex if multiple alternative sequences exist.
+To evaluate the probability of different allele combinations within each bubble, PanGenie compares the observed k-mer counts from sequencing reads to the expected k-mer counts that are uniquely associated with that bubble.
+
+PanGenie further improves genotyping accuracy by leveraging linkage disequilibrium (LD) information. It employs a hidden Markov model (HMM) that incorporates population-level LD patterns to define transition probabilities, following the principles of the Li-Stephens model. In this HMM, the hidden states correspond to potential pairs of haplotype paths through the variant graph, while the observed data are derived from the unique k-mer counts associated with each variant bubble. Using the forward-backward algorithm, PanGenie infers the most probable haplotype pairs at each bubble position, enabling efficient and accurate genotype prediction. This HMM-based strategy substantially outperforms traditional mapping-based genotypers in both speed and concordance, particularly in regions with complex structural variants such as large insertions or repeats.
+
+\begin{figure}
+	\centering
+	\includegraphics[scale=0.4]{figures/Workflow of PanGenie.png}
+	\caption{Workflow of PanGenie (Figure is taken from~\cite{1}, without changes, and is under a Creative Commons License.(\url{https://creativecommons.org/licenses/by/4.0/}))}
+	\label{fig:PanGenie} % \ref{this label}
+\end{figure}
+
+\subsection{MaskedPanGenie}
+The use of highly sensitive spaced seeds has been shown to enhance the genotyping accuracy of MaskedPanGenie. Consider a genomic sequence containing a variant, previous study has demonstrated that variants are often surrounded by specific patterns of k-mers. By analyzing these patterns with sequencing reads, we can estimate the likelihoods for both reference and alternative alleles. However, this process becomes more challenging when sequencing errors or nearby mutations exist near the variant site. These source of noise can interfere with accurate variant identification, thereby reducing genotyping reliability.
+
+MaskedPanGenie addresses these challenges by incorporating approximate optimal spaced seeds, which include both “care” and “don't care” positions. This design introduces flexibility, allowing certain mismatches in predefined positions. Compared to contiguous k-mers, spaced seed provides more robust matching under mutation or error conditions. 
+
+To construct a palindromic spaced seed of length 51 and weight 31, the authors initially used the SpEED~\cite{ilie2011speed} tool to generate a highly sensitive spaced seed of length 26 and weight 16. This seed was then mirrored and concatenated to form a symmetric, palindromic pattern, improving its coverage properties across both DNA strands.
+
+Before initiating the genotyping phase, a preprocessing step is performed to enable spaced seed-based k-mer counting in both the variant graph (constructed from the pangenome) and the input reads. This is accomplished using MaskJelly, a tool that applies a spaced seed to FASTA or Jellyfish-formatted files and outputs the resulting spaced k-mers. The resulting sequences are then processed with Jellyfish to count the frequency of each spaced k-mer.
+In summary, the genotyping process in MaskedPanGenie proceeds in four main steps:
+\begin{enumerate}[label=\arabic*.]
+    \item Build a pangenome graph using a given VCF file.
+    \item Determine the k-mer counts in the reads and the pangenome graph.
+    \item Determine unique k-mers.
+    \item Build HMM and calculate the most likely genotypes.
+\end{enumerate}
+
+\section{Related tools}
+\subsection{Jellyfish \& MaskJelly}
+The traditional method of k-mer counting simply utilizes a dictionary, with k-mers as keys and counts as values. However, with more and more high-throughput sequencing technologies that generate an enormous amount of sequences, optimizing runtime and memory consumption has become increasingly important.
+
+To handle this problem, PanGenie uses the tool Jellyfish. Jellyfish utilizes a hash table and parallelization techniques to insert k-mers and update their frequencies concurrently. It also utilizes the hardware instruction compare-and-swap (CAS) to guarantee the integrity of frequency updates. However, jellyfish does not support spaced seeds. Thus, the author of MaskedPanGenie further develops an tool MaskJelly to handle k-mer counting with spaced seeds. Since spaced seed and subset seeds have similar form, we can also implement MaskJelly in our research.
+
+\section{Performance metrics}
+\subsection{Sensitivity}
+The sensitivity of a seed refers to the probability of correctly identifying a similar region of a specific length in a random sequence. In other words, the sensitivity can be used as a measure to evaluate the effetiveness of seeds in detecting similar regions between biological sequences. Intuitively, sensitivity provides insight into the ability of a seed to accurately detect regions of similarity in sequences.
+
+For example, a reported sensitivity of 0.857 (85.7\%) indicates that, for any homologous sequence segment of length N, the given seed has approximately an 85.7\% probability of detecting at least one match.
+
+\subsection{Weight Genotype Concordance (wGC)}
+In this study, several evaluation metrics are implemented to estimate how different seeds perform on genotyping, including genotype concordance, recall, precision, and F-score.
+\[
+\text{recall}    = \frac{TP}{TP + FN}, \quad
+\text{precision} = \frac{TP}{TP + FP}, \quad
+F\text{-score}   = 2 \times \frac{\text{precision} \times \text{recall}}{\text{precision} + \text{recall}}
+\]
+
+These metrics are implemented to measure the differences between the true set haplotypes and the predicted haplotypes. Variants can be classified as absent (0|0), heterozygous (1|0), homozygous (1|1),  or undefined (*|*). Undefined means that the variants are misclassified. True positive (TP), false positive (FP), and false negative  (FN) are defined based on "Best practices for benchmarking germline small-variant calls in human genomes"~\cite{krusche2019best}. TP means the same alleles and genotype in both truth and callset, while homozygous reference alleles are not counted for precision and recall.
+Genotype concordance is used to evaluate the correctness of genotyped variants. However, it can be skewed while the call sets aggregate variants from multiple samples, because absent variants (0|0) generally outnumber true genotypes (0|1 or 1|1). To deal with this, weighed genotype concordance(wGC) is implemented. Specifically, the counts of correctly and incorrectly classified variants of genotype $x$|$y$ are denoted as $T_{x\mid y}$ and $F_{x\mid y}$ respectively.
+\[
+\text{conc(0|0)}    = \frac{T_{0|0}}{T_{0|0} + F_{0|0}}, \quad
+\text{conc(0|1)} = \frac{T_{0|1}}{T_{0|1} + F_{0|1}}, \quad
+\text{conc(1|1)}   = \frac{T_{1|1}}{T_{1|1} + F_{1|1}}
+\] \\ 
+\[
+\text{weighted genotype concordance}    = \frac{conc(0|0) + conc(0|1) + conc(1|1)}{3}
+\]
+
+\chapter{Methods}
+\section{Subset Seed}
+\label{subsec:subset-seed}
+
+Many modern alignment algorithms adopt the classical
+\emph{seed--and--extend} strategy: potential matches are first located
+by scanning for short, exact or near--exact \emph{seeds}, and are then
+refined by dynamic–programming extension.
+Continuous k–mers (\textit{exact match at every position}) are the
+simplest seeds but break down rapidly in the presence of point
+mutations or sequencing errors.
+\emph{Spaced seeds} improve sensitivity by marking some positions as
+don’t–care (\texttt{0}), only positions marked \texttt{1} must
+match exactly.
+A further generalization is the \emph{subset seed}, which allows a controlled degree of nucleotide degeneracy at selected positions.
+
+\subsection{Formal definition.}
+Let $\Sigma=\{\text{A},\text{C},\text{G},\text{T}\}$ be the DNA
+alphabet and $L$ the seed length.
+A subset seed is represented by a vector
+\begin{equation}
+  S=(s_0,s_1,\dots,s_{L-1}),\qquad
+  s_i \in \bigl\{\;
+      1 (\text{care}),\;
+      \varnothing\;(\text{don’t–care}),\;
+      h (\text{subset position})
+  \bigr\}.
+\end{equation}
+A seed hit occurs at offset $j$ of two sequences
+$ref$ and $read$ iff
+\[
+  \forall i\in[0,L-1],\;
+  \begin{cases}
+    \text{ref}_{j+i} = \text{read}_{j+i} & \text{if } s_i=1, \\[4pt]
+    \text{ref}_{j+i}\in h \,\wedge\, \text{read}_{j+i}\in h & \text{if } s_i=h, \\[4pt]
+    \text{(always true)} & \text{if } s_i=\varnothing.
+  \end{cases}
+\]
+The \emph{weight} of the seed is defined as
+$\displaystyle w$ and
+includes both exact and subset positions.
+
+\subsection{Illustrative example.}
+Consider the subset seed of length $L=7$ and weight $w=6$
+\[
+  \text{Pattern: } 1\;1\;h\;0\;1\;1\;h 
+  \quad\bigl(h=\{ \{\text{A},\text{G}\}, \{\text{C},\text{T}\}\}\bigr)
+\]
+where the \texttt{h} denotes a subset location and \texttt{0} a don't care location.  Aligning a
+\emph{read} to a \emph{reference} segment gives Table 3.1.
+
+
+\begin{table}[ht]
+    \centering
+    \begin{tabular}{|c|ccccccc|}
+    \hline
+      Index&0&1&2&3&4&5&6\\
+    \hline
+        \textbf{Reference}&A&T&A&C&G&C&T\\
+    \hline
+        \textbf{Read}&A&T&G&T&G&C&C\\
+    \hline
+        Seed symbol&1&1&h&0&1&1&h\\
+    \hline      
+        Rule satisfied?&Y&Y&Y&-&Y&Y&Y\\
+    \hline
+    \end{tabular}
+    \caption{Hit evaluation for the example subset seed.  Six positions are required (\texttt{1} or \texttt{h}); all satisfy the seed, therefore the pair is a hit.}
+    \label{table:Length variation}
+\end{table}
+
+The reason why we select \textbf{A} and \textbf{G} as a group, \textbf{C} and \textbf{T} as a group is because  transition substitutions (purine↔purine or pyrimidine↔pyrimidine) occur more frequently than transversions (purine↔pyrimidine) in most genomes.
+In this case, the purine--purine substitution
+\texttt{A}\,$\rightarrow$\,\texttt{G} (Index 3) and pyrimidine-pyrimidine substitution
+\texttt{T}\,$\rightarrow$\,\texttt{C} (Index 6) are explicitly tolerated by the
+\texttt{h} positions, thus the seed registers a hit.
+A conventional spaced seed sharing the same \texttt{0/1} mask
+would have rejected the alignment, demonstrating the
+sensitivity benefit of subset positions.
+
+Here's another example in Table 3.2.
+\begin{table}[nht]
+    \centering
+    \begin{tabular}{|c|ccccccc|}
+    \hline
+      Index&0&1&2&3&4&5&6\\
+    \hline
+        \textbf{Reference}&A&C&A&C&G&C&T\\
+    \hline
+        \textbf{Read}&A&T&T&T&G&C&C\\
+    \hline
+        Seed symbol&1&1&h&0&1&1&h\\
+    \hline      
+        Rule satisfied?&Y&N&N&-&Y&Y&Y\\
+    \hline
+    \end{tabular}
+    \caption{The second position (Index 1) is a care position, it must be an exact match; the third position (Index 2) is a subset position, $A$ and $T$ don't count as a match. Therefore the pair is not a hit.}
+    \label{table:Length variation}
+\end{table}
+
+\section{Hidden Markov Model (HMM)}
+In PanGenie and MaskedPanGenie, we construct a Hidden Markov Model (HMM) that is used to compute the two most probable haplotype sequences of a given sample, using both known haplotype paths and sample reads. The new haplotype sequences are formed as combinations of existing paths within the variant graph, and their likelihoods are estimates based on the observed copy numbers of unique k-mers present in the sample reads.
+The Hidden Markov Model is a probabilistic framework used to model the relationship between the genotype of the sample and the observed k-mer counts derived from short-read sequencing data. The HMM is particularly well suited for handling sequence data and consists of several key components.
+
+\subsubsection{Components of the HMM}
+\begin{enumerate}
+    \item \textbf{Hidden States}  \\
+    The hidden states represent paths in the pangenome reference, where each path corresponds to a possible haplotype. For diploid organisms, such as humans, each variant position has two hidden states, one from each parental haplotype.  
+    For example, at a single nucleotide polymorphism (SNP) site, the pangenome reference might provide two paths:
+    \begin{itemize}
+        \item Path 1: containing the reference allele, e.g., 'A'
+        \item Path 2: containing the alternative allele, e.g., 'G'
+    \end{itemize}
+    Possible combinations of hidden states are A/A (homozygous reference), A/G (heterozygous), or G/G (homozygous alternative).
+
+    \item \textbf{Observations}  \\
+    The observations are the k-mer counts extracted from the sample's short-read sequencing data. These k-mers are short subsequences of length \( k \) defined in the pangenome reference.
+    For instance, if Path 1 contains the k-mer "ATAC" and Path 2 contains "ATGC", the observed counts might be 10 for "ATAC" and 5 for "ATGC".
+
+    \item \textbf{Transition Probabilities}  \\
+    Transition probabilities describe the likelihood of moving from one hidden state to another between adjacent variant positions. These probabilities are based on the structure of the pangenome reference and reflect genetic linkage disequilibrium, which accounts for the tendency of certain alleles to be inherited together.  
+    For example, consider two adjacent SNP positions in the pangenome reference:
+    \begin{itemize}
+        \item \textbf{Position 1}: Path 1 (allele 'A'), Path 2 (allele 'G')
+        \item \textbf{Position 2}: Path 1 (allele 'T'), Path 2 (allele 'C')
+    \end{itemize}
+    Possible state transitions from Position 1 to Position 2 include:
+    \begin{itemize}
+        \item From A/A at Position 1 to T/T at Position 2
+        \item From A/A at Position 1 to T/C at Position 2
+        \item From A/A at Position 1 to C/C at Position 2
+        \item From A/G at Position 1 to T/T at Position 2
+        \item From A/G at Position 1 to T/C at Position 2
+        \item From A/G at Position 1 to C/C at Position 2
+        \item From G/G at Position 1 to T/T at Position 2
+        \item From G/G at Position 1 to T/C at Position 2
+        \item From G/G at Position 1 to C/C at Position 2
+    \end{itemize}
+    If the pangenome reference indicates that allele 'G' at Position 1 is frequently co-inherited with allele 'C' at Position 2 due to linkage disequilibrium, the transition probability from Path 2 (Position 1) to Path 2 (Position 2) is higher. For instance, the transition probability from A/G to T/C might be 0.8, while from A/G to T/T might be 0.2, reflecting the genetic correlation between these positions.
+
+    \item \textbf{Emission Probabilities}  \\
+    Emission probabilities represent the likelihood of observing a particular k-mer count given a specific hidden state. These are calculated based on the k-mer counts in the sample and the presence of k-mers in the pangenome reference.
+    For instance:
+    \begin{itemize}
+        \item If the hidden state is A/A, we expect a high count for "ATAC" and a low count for "ATGC", resulting in a high emission probability for high "ATAC" counts and low "ATGC" counts.
+        \item If the hidden state is A/G, we expect moderate counts for both "ATAC" and "ATGC", with emission probabilities reflecting this distribution.
+    \end{itemize}
+\end{enumerate}
+
+%\subsubsection{Role of the HMM}
+%The HMM aims to infer the most likely sequence of hidden states (i.e., the sample's haplotype combination) based on the observed k-mer counts. This model is particularly effective in handling complex genomic regions by leveraging linkage information between adjacent positions.
+
+\subsection{Genotyping}
+
+Once the HMM is constructed, the Forward-backward algorithm is employed to infer the most likely genotype at each variant position. The results are recorded in a Variant Call Format (VCF) file.
+
+\subsubsection{Steps in Genotyping}
+\begin{enumerate}
+    \item \textbf{Forward-backward Algorithm}  \\
+    The Forward-backward algorithm is a dynamic programming method used to find the most probable sequence of hidden states in the HMM. It calculates the probability of each possible genotype (e.g., 0/0 for homozygous reference, 0/1 for heterozygous, 1/1 for homozygous alternative) based on the observed k-mer counts, transition probabilities, and emission probabilities.
+    For example, at a given position, the algorithm evaluates:
+    \begin{itemize}
+        \item 0/0 (A/A)
+        \item 0/1 (A/B)
+        \item 1/1 (B/B)
+    \end{itemize}
+    It selects the genotype with the highest probability based on the observed data.
+
+    \item \textbf{Genotype Output}  \\
+    After determining the most likely sequence of hidden states, the algorithm converts these states into genotype notations (e.g., 0/0, 0/1, 1/1) and outputs them to a VCF file.
+    For instance, if the most likely path is A/B, the genotype is recorded as 0/1.
+\end{enumerate}
+
+
+\subsubsection{Summary of the Process}
+\begin{enumerate}
+    \item \textbf{HMM}: Establishes a probabilistic model linking the pangenome reference paths (hidden states) to the observed k-mer counts, using emission and transition probabilities.
+    \item \textbf{Genotyping}: Employs the Forward-Backward algorithm to infer the most likely sequence of hidden states, determining the genotype at each position.
+\end{enumerate}
+
+This example illustrates how PanGenie uses k-mer counts and a probabilistic framework to infer genotypes. In practice, the model handles more complex genomic regions and incorporates linkage between multiple positions to enhance accuracy.
+
+
+\subsection{Implement GPU}
+MaskedPanGenie's HMM implementation, as seen in its source code, involves two core algorithms: the Forward algorithm (\texttt{compute\_forward\_column}), and the Backward algorithm (\texttt{compute\_backward\_column}). Each algorithm computes probabilities or maximizes likelihoods across columns (variant positions) in a pangenome reference, with nested loops over path pairs representing possible haplotypes. Below, we describe how these algorithms can be accelerated using GPUs.
+
+
+\subsubsection{Forward Algorithm}
+% Parallelizing the Forward algorithm
+\begin{itemize}
+    \item Let $\alpha_{v(t)}(i)$ be forward variable with state $i$ at variant position $t$
+    \item $E_{v(t+1)}(j)$ be emission probability for variant position $t+1$
+    \item $T_{ij}$ be transition probability from state $i$ to state $j$
+\end{itemize}
+The Forward algorithm calculates probabilities for each column based on the previous column's results. For a column with \( P \) paths, it means there are \( P \times P \) hidden states at each column. The algorithm computes probabilities for \( P \times P \) path pairs, for each hidden state, the algorithm performs dot-product as shown below with $O(P^2)$ time complexity. A demonstration is shown in Figure 3.1.
+
+\begin{align}
+  &\alpha_{v(t+1)}(j) \;=\;
+     \Bigl[ \sum_{i=1}^{P^2} \alpha_{v(t)}(i) * T_{ij} \Bigr] * E_{v(t+1)}(j)
+\end{align}
+
+Since each column has $P^2$ hidden states, the time complexity to perform the forward algorithm in each column will be $O(P^4)$. This vast computational workload consumes a substantial amount of runtime. However, these computations are independent for each path pair within a column, making them ideal for GPU parallelization. In each column, we allocate a block for each hidden state to run a forward algorithm, allowing GPU threads to compute probabilities concurrently. The probabilities of the previous column can be stored in shared GPU memory to reduce access latency, and the results are aggregated into a new column vector. By implementing GPU parallelization, each state in the column can run forward algorithm at the same time, the time complexity can reduced from $O(P^4)$ to $O(P^2)$, leading to lower overall runtime.
+
+\begin{figure}[!h]
+	\centering
+	\includegraphics[scale=0.4]{figures/forwardGPU.png}
+	\caption{Forward algorithm with $P^2$ blocks}
+	%\label{fig:PanGenie} % \ref{this label}
+\end{figure}
+
+\subsubsection{Backward Algorithm}
+% Parallelizing the Backward algorithm
+The Backward algorithm, implemented in \texttt{compute\_backward\_column}, follows a similar structure but processes columns in reverse order. Like the Forward algorithm, it involves independent computations for each path pair within a column, allowing GPU threads to compute probabilities concurrently. Emission probabilities for the next column can be precomputed on the GPU to streamline the process, and normalization can be performed using parallel reduction techniques.
+
+\begin{align}
+  &\beta_{v(t)}(i) \;=\;
+     \Bigl[ \sum_{i=1}^{P^2} T_{ij} * E_{v(t+1)}(j) * \beta_{v(t+1)}(j)\Bigr]
+\end{align}
+
+By parallelizing path-pair calculations within columns, reformulating operations as matrix computations, GPUs can enhance the performance of the Forward and Backward algorithms, and further reduce the overall genotyping runtime.
+
+\chapter{Data}
+\section{Pangenome reference}
+In this thesis, the haplotype-resolved pangenome graph was constructed using genomic data from 11 unrelated individuals, namely NA19238, NA19239, HG00731,  HG00732, HG00512, HG00513, NA12878, HG02818, HG03125, NA24385 and HG03486, as reported by Hartmut Häntze. Variant calls from these individuals were aggregated, and filtering was applied to retain only those variants present in at least one individual and for which the alternative genotype was known in at least 80\% of the samples. The total number of variants included in the pangenome graph was reported according to Häntze's and Horton's research.
+
+For the leave-one-out cross-validation procedure, subsets of the pangenome were used,  excluding the haplotypes of the tested individual. These excluded haplotypes were treated as the ground truth for evaluation. Any variants not present in the true haplotypes of the test individual or missing from the remaining haplotypes in the pangenome were excluded from the analysis.
+\section{Reads}
+The test data consisted of reads from nine selected individuals from the eleven individuals that used to build the pangenome reference. All reads were sequenced within the same BioProject using an Illumina HiSeq X Ten system with a whole-genome sequencing strategy, a coverage of 30x, and paired layout. The two remaining individuals were not included in the BioProject and were excluded from this study to avoid potential noise introduced by different sequencing platforms. The specific individuals and their corresponding sequence read archive (SRA) accessions are provided, along with their ancestral backgrounds.
+
+\begin{itemize}
+  \item \textbf{HG00731}: SRR7782675 (Puerto Rico – American Ancestry, Male)
+  \item \textbf{HG00732}: SRR7782676 (Puerto Rico – American Ancestry, Female)
+  \item \textbf{HG00512}: SRR7782672 (Han Chinese – East Asian Ancestry, Male)
+  \item \textbf{HG00513}: SRR7782673 (Han Chinese – East Asian Ancestry, Female)
+  \item \textbf{NA19238}: SRR7782690 (Nigeria – African Ancestry, Female)
+  \item \textbf{NA19239}: SRR7782691 (Nigeria – African Ancestry, Male)
+  \item \textbf{NA12878}: SRR7782683 (Utah – European Ancestry, Female)
+  \item \textbf{HG02818}: SRR7782682 (The Gambia – African Ancestry, Female)
+  \item \textbf{NA24385}: SRR7782670 (Ashkenazim Jewish Ethnicity, Male)
+\end{itemize}
+To assess the impact of subset seeds on reads with lower coverage, the author sampled the reads down to a target coverage of 5x. The reads were aligned to the reference genome with BWA-MEM~\cite{li2013aligning} and then processed with Picard DownsampleSam~\cite{picardtools}, reducing the coverage by one-sixth. Reads that could not be aligned with the reference genome were also randomly sampled down to the same fraction by DownsampleSam.
+
+\chapter{Results}
+\section{Different seeds on Genotyping}
+\subsection{Sensitivity}
+Different seed patterns will receive different sensitivity that can affect genotyping performance. In this section, we compare different seed patterns, including contiguous seeds of PanGenie, spaced seeds of MaskedPanGenie, and the subset seeds proposed in this study. In the case of contiguous seeds, we conducted comparisons using seed lengths of 31(seed 0) and 51(seed 1). For spaced seeds, we employed the pattern specified by the original authors in their publication, characterized by a length of 51 and a weight of 31(seed 2). For subset seeds, we adopted the same structure used by the original authors, with a seed length of 51 and a weight of 31(seed 3 and seed 4). To introduce base-level flexibility, we randomly substituted selected care positions with h-positions, where h is defined as the subsets $\{\{A,G\},\ \{C,T\}\}$. During alignment, a hit is recorded when a position within an h-position matches either nucleotide within the specified subset, such as A with G or C with T. See Table 5.1
+
+\begin{table}[ht]
+    \centering
+    \begin{tabular}{|c|c|c|}
+    \hline
+      Seeds&Seeds Pattern&Sensitivity\\
+    \hline
+        seed 0&1111111111111111111111111111111&0.624134\\
+    \hline
+        seed 1&111111111111111111111111111111111111111111111111111&0.816447\\
+    \hline
+        seed 2&111011100101010011010011111110010110010101001110111&0.845999\\
+    \hline      
+        seed 3&1h1011h001010h00110h001h1h1h100h01100h010100h1101h1&\textbf{0.876849}\\
+    \hline
+        seed 4&h1h01h10010h0100h10100hh1h1hh00101h0010h01001h10h1h&\textbf{0.863834}\\
+    \hline
+    \end{tabular}
+    \caption{Different seeds and sensitivity}
+    \label{table:Length variation}
+\end{table}
+\subsection{Genotyping results}
+In this chapter, we evaluate the genotyping performance of different seed designs by comparing their results with respect to weighted genotype concordance (wGC), precision, recall, and F-score.
+The results are based on experiments conducted on 9 samples, representing the average values of these 9 samples and the standard error of the mean. Table 5.2 and Table 5.3 show the genotyping result at 5-fold and 30-fold coverage. 
+
+The experimental results show that seed 0 and seed 1 produced the weakest performance, underscoring that contiguous seeds are markedly less effective for genotyping than spaced seeds or subset seeds. In addition, seed 3 and seed 4 both outperformed seed 2, indicating that subset seeds provide better genotyping performance than spaced seeds. Together, these findings show that the sensitivity of a seed pattern can materially impact genotyping result.
+
+\begin{table*}[ht!]
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}llllll@{\extracolsep{\fill}}}
+\toprule
+   &         &               wGC &         Precision &            Recall &           F-score \\
+Variant & Seed &                   &                   &                   &                   \\
+\midrule
+indel & seed 0  & 0.774(SE=0.009) & 0.817(SE=0.007) & 0.722(SE=0.012) & 0.767(SE=0.009) \\
+   & seed 1 & 0.800(SE=0.012)&  0.772(SE=0.013)&  0.729(SE=0.015)&  0.750(SE=0.013)\\
+   & seed 2 & 0.825(SE=0.008) & 0.793(SE=0.007) &0.766(SE=0.012) & 0.779(SE=0.009)\\
+   & seed 3 & \textbf{0.836}(SE=0.007)& 0.810(SE=0.008)& 0.784(SE=0.012)& 0.797(SE=0.010)\\
+   & seed 4 & \textbf{0.832}(SE=0.008) & 0.804(SE=0.008) & 0.775(SE=0.013)&  0.789(SE=0.010)\\
+\midrule
+snv & seed 0  & 0.877(SE=0.014)  & 0.896(SE=0.015)  & 0.842(SE=0.018)  & 0.868(SE=0.016) \\
+   & seed 1 &0.877(SE=0.021)&  0.855(SE=0.030)&  0.828(SE=0.025)&  0.841(SE=0.027)\\
+   & seed 2 &0.905(SE=0.011)&0.896(SE=0.013)& 0.869(SE=0.014)& 0.883(SE=0.014)\\
+   & seed 3 & \textbf{0.927}(SE=0.010)& 0.912(SE=0.013)& 0.882(SE=0.013)& 0.897(SE=0.012)\\
+   & seed 4 & \textbf{0.922}(SE=0.011)&  0.902(SE=0.013)&  0.879(SE=0.014)&  0.890(SE=0.013)\\
+\midrule
+sv & seed 0 & 0.650(SE=0.010) & 0.613(SE=0.008)  & 0.579(SE=0.011)  & 0.596(SE=0.009) \\
+   & seed 1 & 0.641(SE=0.013) & 0.569(SE=0.019)&  0.551(SE=0.016)&  0.560(SE=0.017)\\
+   & seed 2 & 0.675(SE=0.008) & 0.599(SE=0.011) & 0.597(SE=0.010) & 0.598(SE=0.010)\\
+   & seed 3 & \textbf{0.701}(SE=0.009) & 0.603(SE=0.010)&0.607(SE=0.010)&0.605(SE=0.009)\\
+   & seed 4 & \textbf{0.692}(SE=0.008) & 0.604(SE=0.009)&  0.596(SE=0.010)&  0.600(SE=0.009)\\
+\bottomrule
+\end{tabular*}
+\caption{Genotyping results for seed0 through seed4 at 5-fold coverage \\
+\label{table:5x-results}}
+\end{table*}
+
+\begin{table*}[ht!]
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}llllll@{\extracolsep{\fill}}}
+\toprule
+   &         &               wGC &         Precision &            Recall &           F-score \\
+Variant & Seed &                   &                   &                   &                   \\
+\midrule
+indel & seed 0  & 0.825(SE=0.015) & 0.889(SE=0.012) & 0.790(SE=0.022) & 0.836(SE=0.017) \\
+   & seed 1 & 0.884(SE=0.019)&  0.885(SE=0.012)&  0.836(SE=0.032)&  0.859(SE=0.022)\\
+   & seed 2 & 0.891(SE=0.018) & 0.887(SE=0.012) &0.849(SE=0.030) & 0.867(SE=0.021)\\
+   & seed 3 & \textbf{0.910}(SE=0.019)& 0.894(SE=0.013)& 0.893(SE=0.030)& 0.893(SE=0.022)\\
+   & seed 4 & \textbf{0.912}(SE=0.018) & 0.889(SE=0.028) & 0.890(SE=0.032)&  0.890(SE=0.022)\\
+\midrule
+snv & seed 0  & 0.942(SE=0.002)  & 0.977(SE=0.003)  & 0.937(SE=0.003)  & 0.957(SE=0.002) \\
+   & seed 1 &0.972(SE=0.002)&  0.978(SE=0.002)&  0.964(SE=0.004)&  0.971(SE=0.002)\\
+   & seed 2 &0.972(SE=0.002)&0.980(SE=0.002)& 0.966(SE=0.004)& 0.973(SE=0.000)\\
+   & seed 3 & \textbf{0.984}(SE=0.003)& 0.983(SE=0.003)& 0.972(SE=0.005)& 0.977(SE=0.004)\\
+   & seed 4 & \textbf{0.978}(SE=0.002)&  0.980(SE=0.003)&  0.967(SE=0.004)&  0.973(SE=0.003)\\
+\midrule
+sv & seed 0  & 0.682(SE=0.013) & 0.671(SE=0.011)  & 0.616(SE=0.015)  & 0.642(SE=0.011) \\
+   & seed 1 & 0.710(SE=0.015)&  0.661(SE=0.012)&  0.638(SE=0.018)&  0.650(SE=0.013)\\
+   & seed 2 & 0.719(SE=0.015) & 0.670(SE=0.012) & 0.645(SE=0.019) & 0.657(SE=0.013)\\
+   & seed 3 & \textbf{0.740}(SE=0.015)&0.691(SE=0.011)&0.665(SE=0.020)&0.678(SE=0.014)\\
+   & seed 4 & \textbf{0.733}(SE=0.015) & 0.682(SE=0.009)& 0.667(SE=0.016)&  0.674(SE=0.009)\\
+\bottomrule
+\end{tabular*}
+\caption{Genotyping results for seed0 through seed4 at 30-fold coverage 
+\label{table:30x-results}}
+\end{table*}
+
+
+
+\clearpage
+\section{Runtime for MaskedPanGenie}
+The experiments were conducted on a Linux server equipped with an Intel Core i5-14500 processor, 48 GB of system RAM, and an NVIDIA GeForce RTX 4060 Ti GPU with 8 GB of dedicated memory. 
+
+In our study, the number of haplotype path is 21, it means for each column there will be 441 hidden states. Thus, we implement 441 blocks with 256 threads for each block to the GPU parallelization.
+
+Here, we select 1h1011h001010h00110h001h1h1h100h01100h010100h1101h1 (length = 51, weight = 31, h = $\{\{A,G\},\ \{C,T\}\}$) as the seed pattern. The data used for the test was NA12878 with 30-fold coverage. According to the MaskedPanGenie workflow, the genotyping step can be divided into four steps.
+\begin{enumerate}[label=\arabic*.]
+    \item Build a pangenome graph using a given VCF file.
+    \item Determine the k-mer counts in the reads and the pangenome graph.
+    \item Determine unique k-mers.
+    \item Build HMM and calculate the most likely genotypes.
+\end{enumerate}
+
+According to Table 5.4, the overall runtime was reduced, mainly because the HMM-based genotyping computations were off-loaded to the GPU, while the execution times of all other pipeline stages remained unchanged. \\
+
+\begin{table}[ht!]
+	\centering
+	\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}cccccc@{\extracolsep{\fill}}}
+        \toprule
+         & Reading & Counting & Unique & HMM & Total\\
+         Method & Input & & & &\\
+        \midrule
+        MaskedPanGenie& 8min & 1min & 104h & 110h & 8d:22h:9min\\
+        MaskedPanGenie(with GPU)& 8min & 1min & 104h & 2h26min & 4d:10h:35min\\
+        \bottomrule 
+	\end{tabular*}
+    \caption{Runtime for genotyping NA12878 with 30-fold coverage.}
+\end{table}
+
+\chapter{Discussion \& Future Work}
+Previous work showed that MaskedPanGenie achieved notable gains in genotyping accuracy by replacing contiguous k-mers with an optimally selected spaced-seed pattern. Building on that foundation, our study introduced subset seeds, which further improved performance by allowing controlled degeneracy at predefined positions. To construct these seeds, we began with the 51-bp, weight-31 spaced-seed template originally proposed for MaskedPanGenie and randomly converted several care positions into h-positions, where each h-position accepts either $\{A,G\}$ or $\{C,T\}$. This simple yet effective modification yielded consistently higher genotype concordance across all coverage levels tested.
+
+Despite these gains, our subset-seed design remains heuristic: the choice and number of h-positions were selected at random rather than through a principled optimization procedure. Future research should focus on developing systematic methods for generating high-quality subset seeds. 
+
+Moreover, we may consider using alternative or larger datasets. In the present study, we relied on the data provided by the original authors, which likely contain fewer variant sites than the dataset used by the PanGenie to construct pangenome graph. Re-evaluating genotyping performance with more comprehensive resources—especially datasets enriched for known variations—could reveal further insights and offer a more nuanced explanations of the results.
+
+Last but not least, we may find out alternative seed patterns, such as indel seeds, neighbor seed, or other possibly related seed patterns. Furthermore, exploring alternative algorithms to derive better-suited seeds would be advantageous. Designing an optimal seed is a challenging task, as it involves both accurately sensitivity computation and complex seed design process.
+
+As for efficiency, by off-loading the HMM computations to the GPU, we substantially accelerated the genotyping step and, consequently, reduced the overall runtime of the pipeline. In the earlier study, the two main performance bottlenecks in MaskedPanGenie were (i) determining unique k-mers and (ii) building the HMM and computing the most likely genotypes. Having eliminated the second bottleneck in our work, future research should concentrate on shortening the time required to identify unique k-mers.
+
+\chapter{Conclusion}
+In the study, we proposed an enhanced version of MaskedPanGenie, which originally utilizes spaced seed for alignment-free k-mer-based genotyping. We introduced a new seed pattern, known as subset seed, leading to an improved alignment result, especially in the presence of sequencing errors. According to our experiment, the subset seeds offers better sensitivity, leading to better genotyping performance.
+
+We also implement GPU acceleration into the HMM step. By paralleling forward-backward algorithm, making the overall genotyping process more efficient. Although our results do not offer a definitive conclusion, they provide a meaningful reference point for future research in this area.
+
+
+\newpage
+\AddToContents{Bibliography}
+\printbibliography
+
+
+\end{document}
